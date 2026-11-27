@@ -1,24 +1,40 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import { useBillStore } from '@/store/billStore';
 import { ExtractedItem, OcrResponse, OcrItem } from '@/types';
+import {
+  compressReceiptImage,
+  formatCurrency,
+  validateFileSize,
+  validateFileType,
+} from '@/utils';
+import { runLocalTesseractOcr } from '@/utils/tesseractOcr';
 import EditableItemsTable from './EditableItemsTable';
 import ErrorModal from './ErrorModal';
 
 interface BillUploaderProps {
   onSuccess?: () => void;
   onError?: (error: string) => void;
+  initialMode?: 'upload' | 'manual';
 }
 
-export default function BillUploader({ onSuccess, onError }: BillUploaderProps) {
-  const [mode, setMode] = useState<'upload' | 'manual'>('upload');
+export default function BillUploader({
+  onSuccess,
+  onError,
+  initialMode = 'upload',
+}: BillUploaderProps) {
+  const router = useRouter();
+  const [mode, setMode] = useState<'upload' | 'manual'>(initialMode);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [loadingLabel, setLoadingLabel] = useState('');
   const [ocrResults, setOcrResults] = useState<OcrResponse | null>(null);
   const [editableItems, setEditableItems] = useState<ExtractedItem[]>([]);
-  const [error, setError] = useState<string>('');
+  const [error, setError] = useState('');
+  const [showReceiptPreview, setShowReceiptPreview] = useState(false);
   const [showErrorModal, setShowErrorModal] = useState(false);
   const [errorDetails, setErrorDetails] = useState<{
     title: string;
@@ -26,20 +42,34 @@ export default function BillUploader({ onSuccess, onError }: BillUploaderProps) 
     errorType?: string;
   }>({ title: '', message: '' });
 
-  // Debug logging for state changes
-  useEffect(() => {
-    console.log('State updated - ocrResults:', !!ocrResults, 'editableItems.length:', editableItems.length);
-  }, [ocrResults, editableItems]);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  
-  const { setItems } = useBillStore();
+
+  const {
+    items: storedItems,
+    merchantName,
+    billDate,
+    receiptImage,
+    receiptTotal,
+    taxAmount,
+    serviceCharge,
+    tipAmount,
+    discountAmount,
+    billHistory,
+    setItems,
+    setBillMetadata,
+    setReceiptImage,
+    loadBillFromHistory,
+    duplicateBillFromHistory,
+    deleteBillFromHistory,
+    reset,
+  } = useBillStore();
 
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
+    if (e.type === 'dragenter' || e.type === 'dragover') {
       setDragActive(true);
-    } else if (e.type === "dragleave") {
+    } else if (e.type === 'dragleave') {
       setDragActive(false);
     }
   };
@@ -48,7 +78,7 @@ export default function BillUploader({ onSuccess, onError }: BillUploaderProps) 
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
-    
+
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       const file = e.dataTransfer.files[0];
       if (validateFile(file)) {
@@ -59,115 +89,139 @@ export default function BillUploader({ onSuccess, onError }: BillUploaderProps) 
   };
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    console.log('File input changed, files:', e.target.files);
     if (e.target.files && e.target.files[0]) {
       const file = e.target.files[0];
-      console.log('Selected file:', { name: file.name, size: file.size, type: file.type });
       if (validateFile(file)) {
         setSelectedFile(file);
         setError('');
-        // Clear any previous results
         setOcrResults(null);
         setEditableItems([]);
-        console.log('File selected successfully');
       }
     }
   };
 
   const validateFile = (file: File): boolean => {
-    // Check file type
-    if (!file.type.startsWith('image/')) {
-      setError('Only image files (JPG, PNG) are allowed');
+    if (!validateFileType(file)) {
+      setError('Only image files (JPG, PNG, WebP) are allowed.');
       return false;
     }
-
-    // Check file size (max 10MB)
-    if (file.size > 10 * 1024 * 1024) {
-      setError('File size must be less than 10MB');
+    if (!validateFileSize(file, 10)) {
+      setError('File size must be less than 10 MB.');
       return false;
     }
-
     return true;
   };
 
-  const processFile = async () => {
+  const applyOcrResponse = (data: OcrResponse) => {
+    setOcrResults(data);
+    const extractedItems: ExtractedItem[] = data.items.map((item: OcrItem) => ({
+      item_name: item.description,
+      quantity: item.quantity,
+      unit_price: item.unitPrice,
+    }));
+    setEditableItems(extractedItems);
+
+    if (data.metadata) {
+      setBillMetadata({
+        merchantName: data.metadata.merchantName,
+        billDate: data.metadata.billDate || new Date().toISOString().split('T')[0],
+        receiptTotal: data.metadata.receiptTotal,
+        taxAmount: data.metadata.taxAmount,
+        serviceCharge: data.metadata.serviceCharge,
+        tipAmount: data.metadata.tipAmount,
+        discountAmount: data.metadata.discountAmount,
+      });
+    }
+  };
+
+  const processWithGemini = async () => {
     if (!selectedFile) return;
 
     setLoading(true);
+    setLoadingLabel('Extracting with Gemini Vision...');
     setError('');
     setOcrResults(null);
 
     try {
-      console.log('Creating FormData with file:', selectedFile);
-      const formData = new FormData();
-      formData.append('file', selectedFile);
+      const { file: uploadFile, previewDataUrl } = await compressReceiptImage(selectedFile);
+      setReceiptImage(previewDataUrl);
 
-      console.log('Processing image with Gemini Vision API...');
-      
-      const response = await fetch('/api/gemini', { 
-        method: 'POST', 
+      const formData = new FormData();
+      formData.append('file', uploadFile);
+
+      const response = await fetch('/api/gemini', {
+        method: 'POST',
         body: formData,
-        // Add headers that work better with iOS
-        headers: {
-          // Don't set Content-Type, let browser set it with boundary for FormData
-        }
       });
 
-      console.log('Response status:', response.status);
-      
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
-      }
+      const result = await response.json().catch(() => null);
 
-      const result = await response.json();
-      console.log('API response:', result);
-
-      if (result.success) {
-        console.log('Processing successful, result.data:', result.data);
-        setOcrResults(result.data);
-        
-        // Convert OcrItems to ExtractedItems for editing
-        const extractedItems: ExtractedItem[] = result.data.items.map((item: OcrItem) => ({
-          item_name: item.description,
-          quantity: item.quantity,
-          unit_price: item.unitPrice
-        }));
-        console.log('Setting editable items:', extractedItems);
-        setEditableItems(extractedItems);
-        
-        console.log('State after setting - ocrResults should exist, editableItems length:', extractedItems.length);
-        
-        // Don't call onSuccess here - wait for user to confirm items
-        console.info('Successfully processed image with Gemini Vision API.');
-      } else {
-        // Handle different error types
-        const errorType = result.errorType;
+      if (!response.ok || !result?.success) {
+        const errorType = result?.errorType;
         let title = 'Processing Error';
-        let message = result.error || 'Failed to process image';
+        let message = result?.error || `Request failed (HTTP ${response.status}).`;
 
         if (errorType === 'MISSING_API_KEY') {
-          title = 'API Key Missing';
-          message = 'Google AI API key is not configured. The app requires a valid API key to process bill images.';
+          title = 'Gemini API Key Missing';
+          message =
+            'GOOGLE_AI_API_KEY is not configured. You can use Free Offline OCR right in your browser or Manual Entry.';
         } else if (errorType === 'GEMINI_PROCESSING_ERROR') {
-          title = 'AI Processing Failed';
-          message = 'Failed to process the image with Gemini AI. Please try again with a clearer image or use manual entry.';
+          title = 'AI Extraction Failed';
+          message =
+            result?.error ||
+            'Could not extract items cleanly from this image. Try Free Offline OCR or Manual Entry.';
         }
 
         setErrorDetails({ title, message, errorType });
         setShowErrorModal(true);
         setError(message);
         onError?.(message);
+        return;
       }
-    } catch (error) {
-      console.error('Processing error:', error);
+
+      applyOcrResponse(result.data as OcrResponse);
+    } catch (err) {
       const title = 'Network Error';
-      const message = 'Network error occurred while processing image. Please check your connection and try again.';
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Network error occurred while processing image. Try Free Offline OCR or Manual Entry.';
       setErrorDetails({ title, message, errorType: 'NETWORK_ERROR' });
       setShowErrorModal(true);
       setError(message);
       onError?.(message);
     } finally {
       setLoading(false);
+      setLoadingLabel('');
+    }
+  };
+
+  const processWithOfflineTesseract = async () => {
+    if (!selectedFile) return;
+
+    setLoading(true);
+    setLoadingLabel('Running offline OCR (0%)...');
+    setError('');
+    setOcrResults(null);
+
+    try {
+      const { file: ocrFile, previewDataUrl } = await compressReceiptImage(selectedFile);
+      setReceiptImage(previewDataUrl);
+
+      const data = await runLocalTesseractOcr(ocrFile, (pct) => {
+        setLoadingLabel(`Running offline OCR (${pct}%)...`);
+      });
+      applyOcrResponse(data);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Offline OCR could not parse items from this photo.';
+      setError(message);
+      onError?.(message);
+    } finally {
+      setLoading(false);
+      setLoadingLabel('');
     }
   };
 
@@ -184,22 +238,46 @@ export default function BillUploader({ onSuccess, onError }: BillUploaderProps) 
   };
 
   const handleManualBillCreation = () => {
-    // Start with a few default items
     const defaultItems: ExtractedItem[] = [
       { item_name: 'Item 1', quantity: 1, unit_price: 0 },
-      { item_name: 'Item 2', quantity: 1, unit_price: 0 }
+      { item_name: 'Item 2', quantity: 1, unit_price: 0 },
     ];
+    setReceiptImage(null);
+    setBillMetadata({
+      merchantName: '',
+      billDate: new Date().toISOString().split('T')[0],
+      receiptTotal: null,
+      taxAmount: 0,
+      serviceCharge: 0,
+      tipAmount: 0,
+      discountAmount: 0,
+    });
     setEditableItems(defaultItems);
     setOcrResults({
-      items: defaultItems.map(item => ({
+      items: defaultItems.map((item) => ({
         description: item.item_name,
         quantity: item.quantity,
-        unitPrice: item.unit_price
+        unitPrice: item.unit_price,
       })),
       totalAmount: 0,
       fileName: 'Manual Entry',
       processedAt: new Date().toISOString(),
-      mode: 'manual'
+      mode: 'manual',
+    });
+  };
+
+  const handleResumeDraft = () => {
+    setEditableItems(storedItems);
+    setOcrResults({
+      items: storedItems.map((item) => ({
+        description: item.item_name,
+        quantity: item.quantity,
+        unitPrice: item.unit_price,
+      })),
+      totalAmount: storedItems.reduce((s, i) => s + i.quantity * i.unit_price, 0),
+      fileName: merchantName || 'Saved Draft',
+      processedAt: new Date().toISOString(),
+      mode: 'manual',
     });
   };
 
@@ -208,350 +286,575 @@ export default function BillUploader({ onSuccess, onError }: BillUploaderProps) 
     resetUploader();
   };
 
-  const handleItemsChange = (items: ExtractedItem[]) => {
-    setEditableItems(items);
-  };
-
   const handleConfirmItems = () => {
-    setItems(editableItems);
+    const cleaned = editableItems.filter((i) => i.item_name.trim().length > 0);
+    if (cleaned.length === 0) {
+      setError('Add at least one item before continuing.');
+      return;
+    }
+    setItems(cleaned);
     onSuccess?.();
   };
 
-  const calculateUpdatedTotal = () => {
-    return editableItems.reduce((total, item) => total + (item.quantity * item.unit_price), 0);
-  };
+  const itemsSubtotal = editableItems.reduce(
+    (total, item) => total + item.quantity * item.unit_price,
+    0
+  );
+  const calculatedGrand = Math.max(
+    0,
+    itemsSubtotal + taxAmount + serviceCharge + tipAmount - discountAmount
+  );
+  const receiptDiff =
+    receiptTotal !== null ? Math.round((calculatedGrand - receiptTotal) * 100) / 100 : null;
 
-  const handleClick = (e: React.MouseEvent) => {
-    // Don't allow file selection if already processing or if results are showing
+  const handleZoneClick = (e: React.MouseEvent) => {
     if (loading || ocrResults) return;
-    
-    // Ensure the click comes from the user and not programmatically
     if (e.isTrusted) {
-      console.log('Triggering file input click');
-      // Use a timeout to ensure iOS processes the click properly
-      setTimeout(() => {
-        fileInputRef.current?.click();
-      }, 0);
+      setTimeout(() => fileInputRef.current?.click(), 0);
     }
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      {/* Header */}
-      <div className="text-center">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">Create Your Bill</h1>
-        <p className="text-gray-600">Upload an image of your restaurant bill or create one manually</p>
-      </div>
-
-      {/* Mode Selection */}
-      <div className="flex justify-center">
-        <div className="bg-gray-100 p-1 rounded-lg flex space-x-1">
-          <button
-            onClick={() => switchMode('upload')}
-            className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 ${
-              mode === 'upload'
-                ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            📸 Upload Image
-          </button>
-          <button
-            onClick={() => switchMode('manual')}
-            className={`px-4 py-2 rounded-md text-sm font-medium transition-colors duration-200 ${
-              mode === 'manual'
-                ? 'bg-white text-gray-900 shadow-sm'
-                : 'text-gray-600 hover:text-gray-900'
-            }`}
-          >
-            ✏️ Manual Entry
-          </button>
-        </div>
-      </div>
-
-      {mode === 'upload' ? (
-        <>
-          {/* File Upload Area */}
-          <div
-        className={`relative border-2 border-dashed rounded-lg p-8 text-center transition-all duration-200 ${
-          loading || ocrResults 
-            ? 'cursor-default' 
-            : 'cursor-pointer'
-        } ${
-          dragActive
-            ? 'border-blue-500 bg-blue-50'
-            : selectedFile
-            ? 'border-green-500 bg-green-50'
-            : 'border-gray-300 hover:border-gray-400 hover:bg-gray-50'
-        }`}
-        onDragEnter={handleDrag}
-        onDragLeave={handleDrag}
-        onDragOver={handleDrag}
-        onDrop={handleDrop}
-        onClick={handleClick}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          className="hidden"
-          accept="image/*"
-          onChange={handleFileSelect}
-          multiple={false}
-        />
-        
-        {!selectedFile ? (
-          <div className="space-y-4">
-            <div className="mx-auto w-16 h-16 bg-gray-100 rounded-xl flex items-center justify-center">
-              <svg
-                className="w-8 h-8 text-gray-600"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                />
-              </svg>
-            </div>
-            <div>
-              <p className="text-xl font-semibold text-gray-900">
-                Drop your bill image here
-              </p>
-              <p className="text-lg text-blue-600 mt-2">
-                or click to browse files
-              </p>
-              <p className="text-sm text-gray-500 mt-2">
-                Supports: JPG, PNG (max 10MB)
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            <div className="flex items-center justify-center space-x-3">
-              <div className="w-12 h-12 bg-green-100 rounded-lg flex items-center justify-center">
-                <svg
-                  className="w-6 h-6 text-green-600"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                  />
-                </svg>
-              </div>
-              <div className="text-left">
-                <p className="font-semibold text-gray-900">{selectedFile.name}</p>
-                <p className="text-sm text-gray-500">
-                  {(selectedFile.size / 1024 / 1024).toFixed(2)} MB
-                </p>
-              </div>
-            </div>
-            <p className="text-sm text-gray-600">
-              Click here to select a different file
+    <div className="space-y-6">
+      {/* Draft Banner when persisted items exist */}
+      {storedItems.length > 0 && !ocrResults && (
+        <div
+          className="flex flex-col justify-between gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center"
+          style={{
+            backgroundColor: 'var(--color-accent-soft)',
+            borderColor: 'var(--color-border-strong)',
+          }}
+        >
+          <div>
+            <p className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+              Active draft: {merchantName || 'Untitled Bill'} ({storedItems.length} items)
+            </p>
+            <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+              Saved locally in your browser — edit items or jump straight to share assignment.
             </p>
           </div>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={handleResumeDraft}
+              className="btn-pill-secondary px-4 py-2 text-xs"
+            >
+              Edit Items
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push('/assign')}
+              className="btn-pill-primary px-4 py-2 text-xs"
+            >
+              Resume Split
+            </button>
+            <button
+              type="button"
+              onClick={() => reset()}
+              className="btn-pill-secondary px-3 py-2 text-xs"
+              style={{ color: 'var(--color-danger-text)' }}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex rounded-full border p-1"
+          style={{
+            backgroundColor: 'var(--color-surface-subtle)',
+            borderColor: 'var(--color-border)',
+          }}
+          role="tablist"
+          aria-label="Bill input mode"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'upload'}
+            onClick={() => switchMode('upload')}
+            className="whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold transition-colors sm:text-sm"
+            style={{
+              backgroundColor: mode === 'upload' ? 'var(--color-btn-primary-bg)' : 'transparent',
+              color: mode === 'upload' ? 'var(--color-btn-primary-text)' : 'var(--color-text-muted)',
+            }}
+          >
+            Scan Receipt Image
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'manual'}
+            onClick={() => switchMode('manual')}
+            className="whitespace-nowrap rounded-full px-4 py-2 text-xs font-semibold transition-colors sm:text-sm"
+            style={{
+              backgroundColor: mode === 'manual' ? 'var(--color-btn-primary-bg)' : 'transparent',
+              color: mode === 'manual' ? 'var(--color-btn-primary-text)' : 'var(--color-text-muted)',
+            }}
+          >
+            Manual Entry
+          </button>
+        </div>
+
+        {receiptImage && ocrResults && (
+          <button
+            type="button"
+            onClick={() => setShowReceiptPreview((prev) => !prev)}
+            className="btn-pill-secondary px-4 py-2 text-xs font-semibold"
+          >
+            {showReceiptPreview ? 'Hide Receipt Photo' : 'Show Receipt Photo'}
+          </button>
         )}
       </div>
 
-      {/* Error Message */}
-      {error && (
-        <div className="p-4 bg-red-50 border border-red-200 rounded-lg">
-          <div className="flex items-center">
-            <svg
-              className="w-5 h-5 text-red-600 mr-2"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
-              />
-            </svg>
-            <p className="text-red-800 text-sm">{error}</p>
-          </div>
-        </div>
-      )}
-
-      {/* Action Buttons */}
-      {selectedFile && !ocrResults && (
-        <div className="flex justify-center space-x-4">
-          <button
-            onClick={resetUploader}
-            disabled={loading}
-            className="px-6 py-2 text-gray-700 bg-gray-100 rounded-lg hover:bg-gray-200 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={processFile}
-            disabled={loading}
-            className="px-8 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 flex items-center space-x-2"
-          >
-            {loading ? (
-              <>
-                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                <span>Processing...</span>
-              </>
-            ) : (
-              <span>Process Bill</span>
-            )}
-          </button>
-        </div>
-      )}
-
-      {/* OCR Results */}
-      {ocrResults && editableItems.length > 0 && (
+      {/* Upload Dropzone */}
+      {mode === 'upload' && !ocrResults && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold text-gray-900">
-                Extracted Items
-              </h3>
-              <p className="text-sm text-gray-600 mt-1">
-                Edit the items below, then confirm to proceed.
-              </p>
-            </div>
-            <button
-              onClick={resetUploader}
-              className="text-sm text-blue-600 hover:text-blue-800 px-3 py-1.5 border border-blue-600 rounded-md hover:bg-blue-50 transition-colors duration-200"
-            >
-              Upload Another Bill
-            </button>
-          </div>
+          <div
+            onDragEnter={handleDrag}
+            onDragLeave={handleDrag}
+            onDragOver={handleDrag}
+            onDrop={handleDrop}
+            onClick={handleZoneClick}
+            className="rounded-2xl border-2 border-dashed p-8 text-center transition-all sm:p-10"
+            style={{
+              cursor: loading ? 'default' : 'pointer',
+              backgroundColor: dragActive
+                ? 'var(--color-accent-soft)'
+                : 'var(--color-surface-subtle)',
+              borderColor: dragActive
+                ? 'var(--color-accent)'
+                : selectedFile
+                  ? 'var(--color-success)'
+                  : 'var(--color-border-strong)',
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              className="hidden"
+              accept="image/*"
+              onChange={handleFileSelect}
+              multiple={false}
+            />
 
-          <div className="bg-gray-50 p-4 rounded-lg">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-              <div>
-                <p className="text-gray-600">File:</p>
-                <p className="font-medium text-gray-900">{ocrResults.fileName}</p>
-              </div>
-              <div>
-                <p className="text-gray-600">Processed:</p>
-                <p className="font-medium text-gray-900">
-                  {new Date(ocrResults.processedAt).toLocaleString()}
-                </p>
-              </div>
-              <div>
-                <p className="text-gray-600">Original Total:</p>
-                <p className="font-medium text-gray-900">₹{ocrResults.totalAmount.toFixed(2)}</p>
-              </div>
-              <div>
-                <p className="text-gray-600">Current Total:</p>
-                <p className="font-semibold text-green-600">₹{calculateUpdatedTotal().toFixed(2)}</p>
-              </div>
-            </div>
-          </div>
-
-          <EditableItemsTable
-            items={editableItems}
-            onChange={handleItemsChange}
-            className="shadow-sm"
-          />
-
-          <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-            <div className="flex items-center">
-              <svg className="w-5 h-5 text-green-600 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-              </svg>
-              <p className="text-sm text-green-800">
-                <strong>Success:</strong> {ocrResults.mode === 'manual' ? 'Manual bill created successfully.' : 'Successfully processed using Google\'s Gemini Vision API.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex justify-center">
-            <button
-              onClick={handleConfirmItems}
-              className="px-8 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors duration-200 font-medium"
-            >
-              Confirm Items & Continue
-            </button>
-          </div>
-        </div>
-      )}
-        </>
-      ) : (
-        /* Manual Entry Mode */
-        <div className="space-y-6">
-          {!ocrResults ? (
-            /* Manual Entry Start */
-            <div className="bg-white rounded-lg border border-gray-200 p-6 text-center">
-              <div className="space-y-4">
-                <div className="w-16 h-16 bg-blue-100 rounded-lg flex items-center justify-center mx-auto">
-                  <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+            {!selectedFile ? (
+              <div className="space-y-3">
+                <div
+                  className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border"
+                  style={{
+                    backgroundColor: 'var(--color-surface)',
+                    borderColor: 'var(--color-border)',
+                    color: 'var(--color-accent)',
+                  }}
+                >
+                  <svg className="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.8}
+                      d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+                    />
                   </svg>
                 </div>
                 <div>
-                  <h3 className="text-lg font-semibold text-gray-900 mb-2">Create Bill Manually</h3>
-                  <p className="text-gray-600 mb-4">
-                    Start with a blank bill and add items manually
+                  <p className="font-display text-lg font-bold" style={{ color: 'var(--color-text)' }}>
+                    Drop a receipt photo or tap to browse
                   </p>
-                  <button
-                    onClick={handleManualBillCreation}
-                    className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors duration-200 font-medium"
-                  >
-                    Start Manual Entry
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            /* Manual Entry Results */
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900">
-                    Manual Bill Items
-                  </h3>
-                  <p className="text-sm text-gray-600 mt-1">
-                    Add and edit your bill items below, then confirm to proceed.
+                  <p className="mt-1 text-sm" style={{ color: 'var(--color-text-muted)' }}>
+                    Supports JPG, PNG, WebP up to 10 MB — use Gemini AI or keyless browser Tesseract OCR
                   </p>
                 </div>
-                <button
-                  onClick={resetUploader}
-                  className="text-sm text-blue-600 hover:text-blue-800 px-3 py-1.5 border border-blue-600 rounded-md hover:bg-blue-50 transition-colors duration-200"
-                >
-                  Start Over
-                </button>
               </div>
-
-              <EditableItemsTable
-                items={editableItems}
-                onChange={handleItemsChange}
-                className="shadow-sm"
-              />
-
-              <div className="flex justify-center">
-                <button
-                  onClick={handleConfirmItems}
-                  className="px-8 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors duration-200 font-medium"
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <span
+                  className="rounded-full px-3 py-1 text-xs font-semibold"
+                  style={{
+                    backgroundColor: 'var(--color-success-soft)',
+                    color: 'var(--color-success-text)',
+                  }}
                 >
-                  Confirm Items & Continue
-                </button>
+                  Ready to scan
+                </span>
+                <p className="text-base font-semibold" style={{ color: 'var(--color-text)' }}>
+                  {selectedFile.name}
+                </p>
+                <p className="font-mono-num text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                  {(selectedFile.size / 1024 / 1024).toFixed(2)} MB — click zone to replace
+                </p>
               </div>
+            )}
+          </div>
+
+          {selectedFile && (
+            <div className="flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={resetUploader}
+                disabled={loading}
+                className="btn-pill-secondary px-5 py-2.5 text-sm disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={processWithOfflineTesseract}
+                disabled={loading}
+                className="btn-pill-secondary px-5 py-2.5 text-sm disabled:opacity-50"
+              >
+                Free Offline OCR (Tesseract)
+              </button>
+              <button
+                type="button"
+                onClick={processWithGemini}
+                disabled={loading}
+                className="btn-pill-primary px-7 py-2.5 text-sm disabled:opacity-50"
+              >
+                {loading ? (
+                  <>
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                    <span>{loadingLabel || 'Extracting...'}</span>
+                  </>
+                ) : (
+                  <span>Extract with Gemini AI</span>
+                )}
+              </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Error Modal */}
+      {/* Manual Entry Starter */}
+      {mode === 'manual' && !ocrResults && (
+        <div
+          className="rounded-2xl border p-8 text-center"
+          style={{
+            backgroundColor: 'var(--color-surface-subtle)',
+            borderColor: 'var(--color-border)',
+          }}
+        >
+          <p className="font-display text-lg font-bold" style={{ color: 'var(--color-text)' }}>
+            Start a manual bill
+          </p>
+          <p className="mx-auto mt-1 max-w-md text-sm" style={{ color: 'var(--color-text-muted)' }}>
+            No receipt photo handy? Add items, quantities, taxes, and discounts directly.
+          </p>
+          <button
+            type="button"
+            onClick={handleManualBillCreation}
+            className="btn-pill-primary mt-5 px-6 py-2.5 text-sm"
+          >
+            Create Blank Bill
+          </button>
+        </div>
+      )}
+
+      {error && (
+        <div
+          className="rounded-xl border p-3.5 text-sm"
+          style={{
+            backgroundColor: 'var(--color-danger-soft)',
+            borderColor: 'var(--color-danger)',
+            color: 'var(--color-danger-text)',
+          }}
+        >
+          {error}
+        </div>
+      )}
+
+      {/* Extracted / Editable Items Review */}
+      {ocrResults && editableItems.length > 0 && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-display text-xl font-bold" style={{ color: 'var(--color-text)' }}>
+                Review Extracted Bill
+              </h3>
+              <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+                {ocrResults.mode === 'tesseract-local'
+                  ? 'Parsed locally via Tesseract OCR — verify names, prices, and taxes.'
+                  : ocrResults.mode === 'gemini-vision'
+                    ? 'Extracted via Gemini Vision — verify line items and taxes before assigning.'
+                    : 'Edit items, taxes, and metadata below before assigning shares.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={resetUploader}
+              className="btn-pill-secondary px-4 py-2 text-xs font-semibold"
+            >
+              Start Over
+            </button>
+          </div>
+
+          {/* Receipt Metadata & Taxes with quick % GST presets */}
+          <div
+            className="grid grid-cols-1 gap-3 rounded-2xl border p-4 sm:grid-cols-2 lg:grid-cols-6"
+            style={{
+              backgroundColor: 'var(--color-surface-subtle)',
+              borderColor: 'var(--color-border)',
+            }}
+          >
+            <div className="lg:col-span-2">
+              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                Restaurant / Title
+              </label>
+              <input
+                type="text"
+                value={merchantName}
+                onChange={(e) => setBillMetadata({ merchantName: e.target.value })}
+                placeholder="e.g. Third Wave Coffee"
+                className="input-token w-full px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                Bill Date
+              </label>
+              <input
+                type="date"
+                value={billDate}
+                onChange={(e) => setBillMetadata({ billDate: e.target.value })}
+                className="input-token font-mono-num w-full px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-1">
+                <label className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                  Tax / GST (₹)
+                </label>
+                <div className="flex gap-1">
+                  {[5, 18].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() =>
+                        setBillMetadata({
+                          taxAmount: Math.round(itemsSubtotal * (pct / 100) * 100) / 100,
+                        })
+                      }
+                      className="font-mono-num rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--color-accent-soft)',
+                        color: 'var(--color-accent)',
+                      }}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={taxAmount}
+                onChange={(e) => setBillMetadata({ taxAmount: parseFloat(e.target.value) || 0 })}
+                className="input-token font-mono-num w-full px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                Fee / Tip (₹)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={serviceCharge + tipAmount}
+                onChange={(e) =>
+                  setBillMetadata({
+                    serviceCharge: parseFloat(e.target.value) || 0,
+                    tipAmount: 0,
+                  })
+                }
+                className="input-token font-mono-num w-full px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                Discount (₹)
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={discountAmount}
+                onChange={(e) => setBillMetadata({ discountAmount: parseFloat(e.target.value) || 0 })}
+                className="input-token font-mono-num w-full px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          {/* Reconciliation Banner */}
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm"
+            style={{
+              backgroundColor:
+                receiptDiff !== null && Math.abs(receiptDiff) > 1
+                  ? 'var(--color-warning-soft)'
+                  : 'var(--color-success-soft)',
+              borderColor:
+                receiptDiff !== null && Math.abs(receiptDiff) > 1
+                  ? 'var(--color-warning)'
+                  : 'var(--color-success)',
+              color:
+                receiptDiff !== null && Math.abs(receiptDiff) > 1
+                  ? 'var(--color-warning-text)'
+                  : 'var(--color-success-text)',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span>
+                Items: <strong className="font-mono-num">{formatCurrency(itemsSubtotal)}</strong>
+              </span>
+              <span>
+                Calculated Total:{' '}
+                <strong className="font-mono-num">{formatCurrency(calculatedGrand)}</strong>
+              </span>
+              {receiptTotal !== null && (
+                <span>
+                  Printed Receipt Total:{' '}
+                  <strong className="font-mono-num">{formatCurrency(receiptTotal)}</strong>
+                </span>
+              )}
+            </div>
+            {receiptDiff !== null && Math.abs(receiptDiff) > 1 && (
+              <span className="font-mono-num text-xs font-semibold">
+                Difference: {receiptDiff > 0 ? '+' : ''}
+                {formatCurrency(receiptDiff)} (check item prices or fees)
+              </span>
+            )}
+          </div>
+
+          {/* Side-by-side Receipt Photo + Table */}
+          <div
+            className={`grid gap-5 ${
+              showReceiptPreview && receiptImage
+                ? 'lg:grid-cols-[minmax(0,320px)_minmax(0,1fr)]'
+                : 'grid-cols-1'
+            }`}
+          >
+            {showReceiptPreview && receiptImage && (
+              <figure className="surface-card overflow-hidden p-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={receiptImage}
+                  alt="Uploaded receipt preview"
+                  className="max-h-[540px] w-full rounded-xl object-contain"
+                />
+                <figcaption
+                  className="mt-2 text-center text-xs"
+                  style={{ color: 'var(--color-text-muted)' }}
+                >
+                  Original receipt reference
+                </figcaption>
+              </figure>
+            )}
+
+            <EditableItemsTable items={editableItems} onChange={setEditableItems} />
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={handleConfirmItems}
+              className="btn-pill-primary px-8 py-3 text-sm"
+            >
+              Confirm Items &amp; Add People
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Recent Bills History */}
+      {billHistory.length > 0 && !ocrResults && (
+        <div className="space-y-3 pt-2">
+          <h3 className="font-display text-sm font-bold uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>
+            Recent Saved Bills
+          </h3>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {billHistory.slice(0, 6).map((saved) => {
+              const total =
+                saved.items.reduce((s, i) => s + i.quantity * i.unit_price, 0) +
+                saved.taxAmount +
+                saved.serviceCharge +
+                saved.tipAmount -
+                saved.discountAmount;
+              return (
+                <div
+                  key={saved.id}
+                  className="surface-card flex flex-col justify-between gap-3 p-4"
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-semibold" style={{ color: 'var(--color-text)' }}>
+                        {saved.merchantName}
+                      </p>
+                      <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--color-accent)' }}>
+                        {formatCurrency(Math.max(0, total))}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                      {saved.billDate} • {saved.items.length} items • {saved.people.length} people
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadBillFromHistory(saved.id);
+                        router.push('/summary');
+                      }}
+                      className="btn-pill-secondary flex-1 px-3 py-1.5 text-xs"
+                    >
+                      Summary
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        duplicateBillFromHistory(saved.id);
+                        router.push('/assign');
+                      }}
+                      className="btn-pill-secondary px-3 py-1.5 text-xs"
+                    >
+                      Duplicate
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteBillFromHistory(saved.id)}
+                      aria-label={`Delete ${saved.merchantName}`}
+                      className="rounded-full p-1.5 text-xs"
+                      style={{ color: 'var(--color-danger-text)' }}
+                    >
+                      <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <ErrorModal
         isOpen={showErrorModal}
         onClose={() => setShowErrorModal(false)}
         title={errorDetails.title}
         message={errorDetails.message}
         errorType={errorDetails.errorType}
+        onTryOfflineOcr={selectedFile ? processWithOfflineTesseract : undefined}
+        onSwitchManual={() => switchMode('manual')}
       />
     </div>
   );

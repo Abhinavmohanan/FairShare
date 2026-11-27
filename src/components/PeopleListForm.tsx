@@ -9,92 +9,128 @@ interface PeopleListFormProps {
 
 export default function PeopleListForm({ onComplete }: PeopleListFormProps) {
   const [newPersonName, setNewPersonName] = useState('');
+  const [groupName, setGroupName] = useState('');
   const [error, setError] = useState('');
-  
-  const { people, addPerson, removePerson } = useBillStore();
+
+  const {
+    people,
+    payerMode,
+    paidByPersonId,
+    savedGroups,
+    addPerson,
+    removePerson,
+    setPayerMode,
+    setPaidByPersonId,
+    saveCurrentGroup,
+    loadSavedGroup,
+    deleteSavedGroup,
+  } = useBillStore();
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    
     const trimmedName = newPersonName.trim();
     if (!trimmedName) {
-      setError('Please enter a name');
+      setError('Enter a name.');
       return;
     }
-
-    if (people.some(person => person.name.toLowerCase() === trimmedName.toLowerCase())) {
-      setError('This person is already added');
+    if (people.some((p) => p.name.toLowerCase() === trimmedName.toLowerCase())) {
+      setError('This person is already in the split.');
       return;
     }
-
     addPerson(trimmedName);
     setNewPersonName('');
     setError('');
   };
 
-  const handleRemovePerson = (personId: string) => {
-    removePerson(personId);
+  const handleSaveGroup = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!groupName.trim() || people.length < 2) return;
+    saveCurrentGroup(groupName);
+    setGroupName('');
   };
 
   const canProceed = people.length >= 2;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-gray-900 mb-2">Who&apos;s Sharing the Bill?</h2>
-        <p className="text-gray-600">Add at least 2 people to split the bill</p>
+      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
+        <div>
+          <h2 className="font-display text-2xl font-bold" style={{ color: 'var(--color-text)' }}>
+            Who&apos;s sharing this bill?
+          </h2>
+          <p className="mt-1 text-sm" style={{ color: 'var(--color-text-muted)' }}>
+            Add at least 2 people or load a saved dining group.
+          </p>
+        </div>
+
+        <div
+          className="inline-flex w-fit rounded-full border p-1"
+          style={{
+            backgroundColor: 'var(--color-surface-subtle)',
+            borderColor: 'var(--color-border)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setPayerMode('single')}
+            className="whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors"
+            style={{
+              backgroundColor:
+                payerMode === 'single' ? 'var(--color-btn-primary-bg)' : 'transparent',
+              color:
+                payerMode === 'single' ? 'var(--color-btn-primary-text)' : 'var(--color-text-muted)',
+            }}
+          >
+            Single Payer
+          </button>
+          <button
+            type="button"
+            onClick={() => setPayerMode('multi')}
+            className="whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-semibold transition-colors"
+            style={{
+              backgroundColor:
+                payerMode === 'multi' ? 'var(--color-btn-primary-bg)' : 'transparent',
+              color:
+                payerMode === 'multi' ? 'var(--color-btn-primary-text)' : 'var(--color-text-muted)',
+            }}
+          >
+            Multiple Payers
+          </button>
+        </div>
       </div>
 
-      {/* Add Person Form */}
-      <form onSubmit={handleSubmit} className="flex space-x-3">
-        <div className="flex-1">
-          <input
-            type="text"
-            value={newPersonName}
-            onChange={(e) => setNewPersonName(e.target.value)}
-            placeholder="Enter person's name"
-            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-gray-900 bg-white"
-          />
-          {error && (
-            <p className="text-red-600 text-sm mt-1">{error}</p>
-          )}
-        </div>
-        <button
-          type="submit"
-          className="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors duration-200"
-        >
-          Add Person
-        </button>
-      </form>
-
-      {/* People List */}
-      {people.length > 0 && (
-        <div>
-          <h3 className="text-lg font-semibold text-gray-900 mb-3">
-            People ({people.length})
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {people.map((person) => (
+      {/* Saved Groups */}
+      {savedGroups.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--color-text-muted)' }}>
+            Saved Groups
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {savedGroups.map((group) => (
               <div
-                key={person.id}
-                className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border"
+                key={group.id}
+                className="inline-flex items-center gap-1.5 rounded-full border py-1 pl-3 pr-2 text-xs"
+                style={{
+                  backgroundColor: 'var(--color-surface-subtle)',
+                  borderColor: 'var(--color-border)',
+                  color: 'var(--color-text)',
+                }}
               >
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-blue-100 rounded-full flex items-center justify-center">
-                    <span className="text-blue-600 font-semibold">
-                      {person.name.charAt(0).toUpperCase()}
-                    </span>
-                  </div>
-                  <span className="font-medium text-gray-900">{person.name}</span>
-                </div>
                 <button
-                  onClick={() => handleRemovePerson(person.id)}
-                  className="text-red-600 hover:text-red-800 transition-colors duration-200"
-                  title={`Remove ${person.name}`}
+                  type="button"
+                  onClick={() => loadSavedGroup(group.id)}
+                  className="font-semibold hover:underline"
                 >
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
+                  + {group.name} ({group.memberNames.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteSavedGroup(group.id)}
+                  aria-label={`Delete group ${group.name}`}
+                  className="rounded-full p-0.5 opacity-70 hover:opacity-100"
+                  style={{ color: 'var(--color-danger-text)' }}
+                >
+                  ×
                 </button>
               </div>
             ))}
@@ -102,41 +138,150 @@ export default function PeopleListForm({ onComplete }: PeopleListFormProps) {
         </div>
       )}
 
-      {/* Validation Message */}
-      {people.length === 1 && (
-        <div className="p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
-          <div className="flex items-center">
-            <svg className="w-5 h-5 text-yellow-600 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.664-.833-2.464 0L4.35 16.5c-.77.833.192 2.5 1.732 2.5z" />
-            </svg>
-            <p className="text-yellow-800 text-sm">
-              Add at least one more person to continue
+      {/* Add Person Form */}
+      <form onSubmit={handleSubmit} className="flex flex-col gap-3 sm:flex-row">
+        <div className="flex-1">
+          <input
+            type="text"
+            value={newPersonName}
+            onChange={(e) => setNewPersonName(e.target.value)}
+            placeholder="Enter a name (e.g. Rohan, Priya)"
+            className="input-token w-full px-4 py-2.5 text-sm"
+          />
+          {error && (
+            <p className="mt-1.5 text-xs font-medium" style={{ color: 'var(--color-danger-text)' }}>
+              {error}
             </p>
+          )}
+        </div>
+        <button type="submit" className="btn-pill-primary px-6 py-2.5 text-sm">
+          Add Person
+        </button>
+      </form>
+
+      {/* People Cards */}
+      {people.length > 0 ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {people.map((person) => {
+              const isPayer = payerMode === 'single' && paidByPersonId === person.id;
+              return (
+                <div
+                  key={person.id}
+                  className="flex items-center justify-between gap-3 rounded-xl border p-3.5"
+                  style={{
+                    backgroundColor: 'var(--color-surface-subtle)',
+                    borderColor: isPayer ? 'var(--color-accent)' : 'var(--color-border)',
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold"
+                      style={{
+                        backgroundColor: 'var(--color-accent-soft)',
+                        color: 'var(--color-accent)',
+                      }}
+                    >
+                      {person.name.charAt(0).toUpperCase()}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+                        {person.name}
+                      </p>
+                      {payerMode === 'single' ? (
+                        <button
+                          type="button"
+                          onClick={() => setPaidByPersonId(person.id)}
+                          className="text-xs font-medium transition-colors"
+                          style={{
+                            color: isPayer ? 'var(--color-accent)' : 'var(--color-text-muted)',
+                          }}
+                        >
+                          {isPayer ? '✓ Paid the bill' : 'Mark as payer'}
+                        </button>
+                      ) : (
+                        <span className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                          Enter amounts paid on Summary
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => removePerson(person.id)}
+                    aria-label={`Remove ${person.name}`}
+                    className="rounded-lg p-1.5"
+                    style={{ color: 'var(--color-danger-text)' }}
+                  >
+                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                </div>
+              );
+            })}
           </div>
+
+          {canProceed && (
+            <form
+              onSubmit={handleSaveGroup}
+              className="flex flex-col gap-2 rounded-xl border p-3 sm:flex-row sm:items-center"
+              style={{
+                backgroundColor: 'var(--color-bg-alt)',
+                borderColor: 'var(--color-border)',
+              }}
+            >
+              <input
+                type="text"
+                value={groupName}
+                onChange={(e) => setGroupName(e.target.value)}
+                placeholder="Save these people as a group (e.g. Flatmates)"
+                className="input-token flex-1 px-3 py-1.5 text-xs"
+              />
+              <button
+                type="submit"
+                disabled={!groupName.trim()}
+                className="btn-pill-secondary px-4 py-1.5 text-xs disabled:opacity-50"
+              >
+                Save Group Preset
+              </button>
+            </form>
+          )}
+        </div>
+      ) : (
+        <div
+          className="rounded-2xl border border-dashed py-10 text-center"
+          style={{ borderColor: 'var(--color-border)' }}
+        >
+          <p className="text-sm" style={{ color: 'var(--color-text-muted)' }}>
+            No people added yet. Start by typing a name above.
+          </p>
         </div>
       )}
 
-      {/* Continue Button */}
+      {people.length === 1 && (
+        <div
+          className="rounded-xl border p-3.5 text-sm"
+          style={{
+            backgroundColor: 'var(--color-warning-soft)',
+            borderColor: 'var(--color-warning)',
+            color: 'var(--color-warning-text)',
+          }}
+        >
+          Add at least one more person to split the bill.
+        </div>
+      )}
+
       {canProceed && (
-        <div className="flex justify-center">
+        <div className="flex justify-end">
           <button
+            type="button"
             onClick={onComplete}
-            className="px-8 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-colors duration-200 font-medium"
+            className="btn-pill-primary px-7 py-3 text-sm"
           >
             Continue to Share Assignment
           </button>
-        </div>
-      )}
-
-      {/* Empty State */}
-      {people.length === 0 && (
-        <div className="text-center py-8">
-          <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-            <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
-            </svg>
-          </div>
-          <p className="text-gray-500">No people added yet. Start by adding someone above.</p>
         </div>
       )}
     </div>

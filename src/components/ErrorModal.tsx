@@ -8,14 +8,22 @@ interface ErrorModalProps {
   title: string;
   message: string;
   errorType?: string;
+  onTryOfflineOcr?: () => void;
+  onSwitchManual?: () => void;
 }
 
-export default function ErrorModal({ isOpen, onClose, title, message, errorType }: ErrorModalProps) {
+export default function ErrorModal({
+  isOpen,
+  onClose,
+  title,
+  message,
+  errorType,
+  onTryOfflineOcr,
+  onSwitchManual,
+}: ErrorModalProps) {
   useEffect(() => {
     const handleEscape = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
+      if (e.key === 'Escape') onClose();
     };
 
     if (isOpen) {
@@ -31,91 +39,134 @@ export default function ErrorModal({ isOpen, onClose, title, message, errorType 
 
   if (!isOpen) return null;
 
-  const getErrorIcon = () => {
-    switch (errorType) {
-      case 'MISSING_API_KEY':
-        return (
-          <svg className="w-6 h-6 text-yellow-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
-          </svg>
-        );
-      case 'GEMINI_PROCESSING_ERROR':
-        return (
-          <svg className="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-        );
-      default:
-        return (
-          <svg className="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        );
-    }
-  };
-
-  const getErrorColor = () => {
-    switch (errorType) {
-      case 'MISSING_API_KEY':
-        return 'bg-yellow-50 border-yellow-200';
-      case 'GEMINI_PROCESSING_ERROR':
-        return 'bg-red-50 border-red-200';
-      default:
-        return 'bg-red-50 border-red-200';
-    }
-  };
+  const isWarning = errorType === 'MISSING_API_KEY';
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto">
-      {/* Backdrop */}
-      <div 
-        className="fixed inset-0 bg-black bg-opacity-50 transition-opacity"
+    <div className="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true">
+      <div
+        className="fixed inset-0 backdrop-blur-sm transition-opacity"
+        style={{ backgroundColor: 'rgba(4, 6, 14, 0.68)' }}
         onClick={onClose}
       />
-      
-      {/* Modal */}
+
       <div className="flex min-h-full items-center justify-center p-4">
-        <div className={`relative bg-white rounded-lg shadow-xl max-w-md w-full mx-auto border-2 ${getErrorColor()}`}>
-          {/* Header */}
-          <div className="flex items-center justify-between p-6 border-b border-gray-200">
-            <div className="flex items-center space-x-3">
-              {getErrorIcon()}
-              <h3 className="text-lg font-semibold text-gray-900">{title}</h3>
+        <div
+          className="surface-raised relative w-full max-w-md overflow-hidden border"
+          style={{
+            borderColor: isWarning ? 'var(--color-warning)' : 'var(--color-danger)',
+          }}
+        >
+          <div
+            className="flex items-center justify-between border-b px-6 py-4"
+            style={{ borderColor: 'var(--color-border)' }}
+          >
+            <div className="flex items-center gap-3">
+              <span
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full"
+                style={{
+                  backgroundColor: isWarning ? 'var(--color-warning-soft)' : 'var(--color-danger-soft)',
+                  color: isWarning ? 'var(--color-warning-text)' : 'var(--color-danger-text)',
+                }}
+              >
+                <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z"
+                  />
+                </svg>
+              </span>
+              <h3 className="font-display text-lg font-bold" style={{ color: 'var(--color-text)' }}>
+                {title}
+              </h3>
             </div>
             <button
+              type="button"
               onClick={onClose}
-              className="text-gray-400 hover:text-gray-600 transition-colors duration-200"
+              aria-label="Close dialog"
+              className="rounded-lg p-1.5 transition-colors"
+              style={{ color: 'var(--color-text-muted)' }}
             >
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
               </svg>
             </button>
           </div>
-          
-          {/* Body */}
-          <div className="p-6">
-            <p className="text-gray-700 leading-relaxed">{message}</p>
-            
+
+          <div className="space-y-4 p-6">
+            <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              {message}
+            </p>
+
             {errorType === 'MISSING_API_KEY' && (
-              <div className="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
-                <h4 className="font-medium text-blue-900 mb-2">How to fix this:</h4>
-                <ol className="text-sm text-blue-800 space-y-1 list-decimal list-inside">
-                  <li>Get a Google AI API key from <a href="https://makersuite.google.com/app/apikey" target="_blank" rel="noopener noreferrer" className="underline hover:no-underline">Google AI Studio</a></li>
-                  <li>Add it to your .env.local file as: <code className="bg-blue-100 px-1 rounded">GOOGLE_AI_API_KEY=your_key_here</code></li>
-                  <li>Restart your development server</li>
+              <div
+                className="rounded-xl border p-4 text-xs leading-relaxed"
+                style={{
+                  backgroundColor: 'var(--color-accent-soft)',
+                  borderColor: 'var(--color-border-strong)',
+                  color: 'var(--color-text-secondary)',
+                }}
+              >
+                <p className="mb-2 font-semibold" style={{ color: 'var(--color-accent)' }}>
+                  How to configure Gemini OCR
+                </p>
+                <ol className="list-inside list-decimal space-y-1">
+                  <li>
+                    Generate a key in{' '}
+                    <a
+                      href="https://aistudio.google.com/app/apikey"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline"
+                      style={{ color: 'var(--color-accent)' }}
+                    >
+                      Google AI Studio
+                    </a>
+                  </li>
+                  <li>
+                    Add <code className="font-mono-num rounded px-1 py-0.5">GOOGLE_AI_API_KEY=...</code> to{' '}
+                    <code className="font-mono-num">.env.local</code>
+                  </li>
+                  <li>Restart your dev server, or use Free Offline OCR below.</li>
                 </ol>
               </div>
             )}
           </div>
-          
-          {/* Footer */}
-          <div className="flex justify-end p-6 border-t border-gray-200">
-            <button
-              onClick={onClose}
-              className="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700 transition-colors duration-200"
-            >
-              Close
-            </button>
+
+          <div
+            className="flex flex-wrap justify-end gap-2 border-t px-6 py-4"
+            style={{ borderColor: 'var(--color-border)' }}
+          >
+            {onSwitchManual && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onSwitchManual();
+                }}
+                className="btn-pill-secondary px-4 py-2 text-xs"
+              >
+                Manual Entry
+              </button>
+            )}
+            {onTryOfflineOcr && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onTryOfflineOcr();
+                }}
+                className="btn-pill-primary px-4 py-2 text-xs"
+              >
+                Try Free Offline OCR
+              </button>
+            )}
+            {!onTryOfflineOcr && (
+              <button type="button" onClick={onClose} className="btn-pill-primary px-5 py-2 text-xs">
+                Got it
+              </button>
+            )}
           </div>
         </div>
       </div>

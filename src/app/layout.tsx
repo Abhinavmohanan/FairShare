@@ -1,22 +1,39 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
-import "./globals.css";
-import Navigation from "@/components/Navigation";
+import type { Metadata } from 'next';
+import { Host_Grotesk, JetBrains_Mono } from 'next/font/google';
+import './globals.css';
+import Navigation from '@/components/Navigation';
+import Footer from '@/components/Footer';
+import { ThemeProvider } from '@/components/ThemeProvider';
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
-  subsets: ["latin"],
+const hostGrotesk = Host_Grotesk({
+  variable: '--font-host-grotesk',
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
+const jetbrainsMono = JetBrains_Mono({
+  variable: '--font-mono',
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
 });
 
 export const metadata: Metadata = {
-  title: "FairShare",
-  description: "Split restaurant bills easily with OCR and smart calculation",
+  title: 'FairShare — Itemized Receipt Splitter',
+  description:
+    'Scan restaurant receipts, split shared items with zero rounding headaches, apportion tax and tip fairly, and export crisp PDF, PNG, WhatsApp, and UPI summaries.',
 };
+
+const themeInitScript = `
+(function() {
+  try {
+    var stored = localStorage.getItem('fairshare-theme') || 'system';
+    var resolved = stored === 'system'
+      ? (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+      : stored;
+    document.documentElement.dataset.theme = resolved;
+  } catch (e) {}
+})();
+`;
 
 export default function RootLayout({
   children,
@@ -24,33 +41,22 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+      </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased flex flex-col min-h-screen`}
+        className={`${hostGrotesk.variable} ${jetbrainsMono.variable} flex min-h-screen flex-col antialiased`}
+        style={{
+          ['--font-display' as string]: 'var(--font-host-grotesk)',
+          ['--font-body' as string]: 'var(--font-host-grotesk)',
+        }}
       >
-        <Navigation />
-        <main className="flex-1">
-          {children}
-        </main>
-        <footer className="bg-gray-50 border-t border-gray-200 py-4 mt-auto">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="text-center">
-              <p className="text-sm text-gray-600">
-                Vibe coded using{' '}
-                <span className="font-semibold text-gray-800">GitHub Copilot</span>
-                {' '}by{' '}
-                <a 
-                  href="https://github.com/Abhinavmohanan" 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  className="text-blue-600 hover:text-blue-800 font-semibold transition-colors duration-200"
-                >
-                  Abhinav Mohanan
-                </a>
-              </p>
-            </div>
-          </div>
-        </footer>
+        <ThemeProvider>
+          <Navigation />
+          <main className="flex-1">{children}</main>
+          <Footer />
+        </ThemeProvider>
       </body>
     </html>
   );

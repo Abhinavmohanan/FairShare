@@ -1,139 +1,40 @@
 # FairShare
 
-A Next.js 14 application that uses OCR to extract items from restaurant bills and splits them fairly among multiple people.
+A Next.js 15 application that extracts itemized restaurant bills using Google Gemini Vision or keyless client-side Tesseract.js OCR, splits shared items fairly with remainder-safe math, and exports PDF statements, PNG receipt cards, WhatsApp summaries, interactive claimable links, and UPI QR settlements.
 
 ## Features
 
-- **Free OCR Processing**: Built-in Tesseract.js for 100% free OCR (no API keys required)
-- **Premium OCR**: Optional Google Cloud Vision API and Gemini AI for higher accuracy
-- **Smart Splitting**: Assign fractional shares of each item to different people
-- **Tax Calculation**: Proportionally split tax and tips based on each person's subtotal
-- **Export Options**: Download PDF summaries or share via WhatsApp
-- **Responsive Design**: Modern UI built with Tailwind CSS
-- **State Management**: Zustand for clean, type-safe state management
-
-## Tech Stack
-
-- **Framework**: Next.js 14 with App Router
-- **Language**: TypeScript
-- **Styling**: Tailwind CSS
-- **State Management**: Zustand
-- **Free OCR**: Tesseract.js (client-side, no API required)
-- **Premium OCR**: Google Cloud Vision API (optional)
-- **AI**: Google Gemini API (optional)
-- **PDF Generation**: jsPDF
+- **Structured AI & Offline OCR**: Uses `gemini-2.5-flash` via `POST /api/gemini` (extracting merchant name, date, line items, GST/tax, service charge, tip, discounts, and printed grand total) plus a keyless browser-side `tesseract.js` fallback.
+- **Manual Entry, Side-by-Side Photo Preview & Reconciliation**: Edit items inline, inspect the compressed receipt photo, apply quick GST/tip `%` presets, and verify against the printed receipt total.
+- **4 Split Modes**:
+  - **Quick Toggles**: Tap who shared each item with automatic `0.01` remainder distribution.
+  - **Ratios (`1x / 2x`)**: Assign weighted shares that auto-balance.
+  - **Percentages (`%`)**: Split items by percentage.
+  - **Exact Quantities**: Enter raw decimal or integer portions.
+- **Single & Multiple Payers + UPI Settlements**: Track one payer or split counter payments across multiple people, calculate minimal settlement transfers, and generate clickable `upi://pay` links + UPI QR codes.
+- **Saved Groups & Bill History**: Persist drafts, frequent dining groups, and past bills locally in `localStorage` with one-click duplicate/re-split.
+- **Rich Exports & Interactive Claim Links**:
+  - Redesigned A4 PDF split statement (`jsPDF`)
+  - High-DPI PNG receipt card
+  - Compact or itemized WhatsApp & clipboard summaries
+  - Zero-login `/summary?share=...` link with **"Claim My Items"** interactive mode
+- **Light & Dark Themes**: Token-driven light and dark modes with system preference detection.
 
 ## Getting Started
 
-### Prerequisites
-
-- Node.js 18+ and npm
-- (Optional) Google Cloud Vision API credentials
-- (Optional) Google Gemini API key
-
-### Installation
-
-1. Clone the repository:
-   ```bash
-   git clone <repository-url>
-   cd bill-sharing-app
-   ```
-
-2. Install dependencies:
+1. Install dependencies:
    ```bash
    npm install
    ```
 
-3. Copy environment variables:
-   ```bash
-   cp .env.local.example .env.local
-   ```
-
-4. (Optional) Configure API keys in `.env.local`:
+2. (Optional) Configure Gemini API key in `.env.local` for AI receipt scanning:
    ```env
-   GOOGLE_CLOUD_PROJECT_ID=your-project-id
-   GOOGLE_CLOUD_PRIVATE_KEY=your-private-key
-   GOOGLE_CLOUD_CLIENT_EMAIL=your-client-email
-   GEMINI_API_KEY=your-gemini-api-key
+   GOOGLE_AI_API_KEY=your-gemini-api-key
    ```
 
-5. Start the development server:
+3. Start the development server:
    ```bash
    npm run dev
    ```
 
-6. Open [http://localhost:3000](http://localhost:3000) in your browser
-
-## Usage
-
-### 1. Upload Bill (/)
-- Drag and drop or click to upload a bill image (JPG, PNG)
-- The app will process the image and extract items using OCR
-- Review and edit the extracted items if needed
-- Click "Confirm Items & Continue"
-
-### 2. Assign Shares (/assign)
-- **Step 1**: Add people who are sharing the bill (minimum 2)
-- **Step 2**: Assign fractional shares for each item to each person
-  - Enter how much of each item each person consumed
-  - Ensure all quantities are fully assigned (Unassigned column shows 0.00)
-- View live subtotal calculations
-- Click "Continue to Summary"
-
-### 3. Summary (/summary)
-- Review the final breakdown for each person
-- Add tax/tip amount (split proportionally)
-- Download PDF summary or share via WhatsApp
-- Start over with a new bill
-
-## Demo Mode
-
-The app works completely **FREE** out of the box using Tesseract.js for OCR processing. No API keys or external services required!
-
-- **Free Tier**: Uses Tesseract.js (100% free, client-side OCR)
-- **Premium Tier**: Optionally configure Google Cloud Vision and Gemini APIs for higher accuracy
-- **Fallback**: Mock data if OCR fails
-
-This allows you to test all features immediately without any setup.
-
-## API Endpoints
-
-- `POST /api/ocr-free` - Free OCR using Tesseract.js (default)
-- `POST /api/ocr` - Premium OCR using Google Cloud Vision + Gemini AI
-- `POST /api/ocr-mock` - Fallback mock data endpoint
-
-## Project Structure
-
-```
-src/
-├── app/                    # Next.js app router pages
-│   ├── api/               # API routes
-│   ├── assign/            # Share assignment page
-│   ├── summary/           # Summary page
-│   └── page.tsx           # Bill upload page
-├── components/            # React components
-│   ├── BillUploader.tsx
-│   ├── EditableItemsTable.tsx
-│   ├── Navigation.tsx
-│   ├── PeopleListForm.tsx
-│   ├── ShareAssignmentTable.tsx
-│   └── SummaryView.tsx
-├── store/                 # Zustand store
-│   └── billStore.ts
-├── types/                 # TypeScript type definitions
-│   └── index.ts
-└── utils/                 # Utility functions
-    └── index.ts
-```
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Make your changes
-4. Test thoroughly
-5. Submit a pull request
-
-## License
-
-This project is licensed under the MIT License.
+4. Open [http://localhost:3000](http://localhost:3000).

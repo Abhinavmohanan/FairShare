@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { ExtractedItem } from '@/types';
+import { formatCurrency } from '@/utils';
 
 interface EditableItemsTableProps {
   items: ExtractedItem[];
@@ -9,301 +10,366 @@ interface EditableItemsTableProps {
   className?: string;
 }
 
-export default function EditableItemsTable({ items, onChange, className = '' }: EditableItemsTableProps) {
-  const [editingCell, setEditingCell] = useState<{ row: number; field: keyof ExtractedItem } | null>(null);
+export default function EditableItemsTable({
+  items,
+  onChange,
+  className = '',
+}: EditableItemsTableProps) {
+  const [editingCell, setEditingCell] = useState<{
+    row: number;
+    field: keyof ExtractedItem;
+  } | null>(null);
 
-  const handleCellClick = (rowIndex: number, field: keyof ExtractedItem) => {
-    setEditingCell({ row: rowIndex, field });
-  };
-
-  const handleCellChange = (rowIndex: number, field: keyof ExtractedItem, value: string) => {
-    const newItems = [...items];
-    if (field === 'item_name') {
-      newItems[rowIndex][field] = value;
-    } else {
-      const numValue = parseFloat(value) || 0;
-      newItems[rowIndex][field] = numValue;
-    }
+  const handleCellChange = (
+    rowIndex: number,
+    field: keyof ExtractedItem,
+    value: string
+  ) => {
+    const newItems = items.map((item, i) => {
+      if (i !== rowIndex) return item;
+      if (field === 'item_name') {
+        return { ...item, item_name: value };
+      }
+      const numValue = Math.max(0, parseFloat(value) || 0);
+      return { ...item, [field]: numValue };
+    });
     onChange(newItems);
-  };
-
-  const handleCellBlur = () => {
-    setEditingCell(null);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      setEditingCell(null);
-    } else if (e.key === 'Escape') {
-      setEditingCell(null);
-    }
   };
 
   const addNewItem = () => {
     const newItem: ExtractedItem = {
-      item_name: 'New Item',
+      item_name: `Item ${items.length + 1}`,
       quantity: 1,
-      unit_price: 0
+      unit_price: 0,
     };
     onChange([...items, newItem]);
   };
 
   const removeItem = (index: number) => {
-    const newItems = items.filter((_, i) => i !== index);
-    onChange(newItems);
+    onChange(items.filter((_, i) => i !== index));
   };
 
-  const calculateTotal = () => {
-    return items.reduce((total, item) => total + (item.quantity * item.unit_price), 0);
-  };
+  const calculateTotal = () =>
+    items.reduce((total, item) => total + item.quantity * item.unit_price, 0);
 
   return (
-    <div className={`bg-white rounded-lg border border-gray-200 overflow-hidden ${className}`}>
-      {/* Desktop Table View */}
-      <div className="hidden lg:block">
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                  #
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                  Item Name
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                  Quantity
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                  Unit Price
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                  Total
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                  Actions
-                </th>
-              </tr>
-            </thead>
-            <tbody className="bg-white divide-y divide-gray-200">
+    <div className={`surface-card overflow-hidden ${className}`}>
+      {/* Desktop Table */}
+      <div className="hidden overflow-x-auto lg:block">
+        <table className="w-full border-collapse">
+          <thead
+            style={{
+              backgroundColor: 'var(--color-surface-subtle)',
+              borderBottom: '1px solid var(--color-border)',
+            }}
+          >
+            <tr>
+              <th
+                className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                #
+              </th>
+              <th
+                className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                Item Name
+              </th>
+              <th
+                className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                Qty
+              </th>
+              <th
+                className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                Unit Price
+              </th>
+              <th
+                className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                Line Total
+              </th>
+              <th
+                className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                Remove
+              </th>
+            </tr>
+          </thead>
+          <tbody>
             {items.map((item, index) => (
-              <tr key={index} className="hover:bg-gray-50">
-                <td className="px-4 py-3 text-gray-700 font-medium text-center">
+              <tr
+                key={index}
+                className="border-b transition-colors"
+                style={{ borderColor: 'var(--color-border)' }}
+              >
+                <td
+                  className="font-mono-num px-4 py-3 text-xs"
+                  style={{ color: 'var(--color-text-muted)' }}
+                >
                   {index + 1}
                 </td>
-                <td className="px-4 py-3">
+
+                <td className="px-4 py-2.5">
                   {editingCell?.row === index && editingCell.field === 'item_name' ? (
                     <input
                       type="text"
                       value={item.item_name}
                       onChange={(e) => handleCellChange(index, 'item_name', e.target.value)}
-                      onBlur={handleCellBlur}
-                      onKeyDown={handleKeyDown}
-                      className="w-full px-2 py-1 border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 bg-white"
+                      onBlur={() => setEditingCell(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') setEditingCell(null);
+                      }}
+                      className="input-token w-full px-2.5 py-1.5 text-sm"
                       autoFocus
                     />
                   ) : (
-                    <div
-                      onClick={() => handleCellClick(index, 'item_name')}
-                      className="cursor-pointer hover:bg-blue-50 px-2 py-1 rounded text-gray-900"
+                    <button
+                      type="button"
+                      onClick={() => setEditingCell({ row: index, field: 'item_name' })}
+                      className="w-full rounded-lg px-2 py-1 text-left text-sm font-medium transition-colors hover:opacity-80"
+                      style={{ color: 'var(--color-text)' }}
                     >
-                      {item.item_name}
-                    </div>
+                      {item.item_name || 'Untitled item'}
+                    </button>
                   )}
                 </td>
-                <td className="px-4 py-3">
+
+                <td className="px-4 py-2.5 text-right">
                   {editingCell?.row === index && editingCell.field === 'quantity' ? (
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
                       value={item.quantity}
                       onChange={(e) => handleCellChange(index, 'quantity', e.target.value)}
-                      onBlur={handleCellBlur}
-                      onKeyDown={handleKeyDown}
-                      className="w-full px-2 py-1 border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 bg-white"
+                      onBlur={() => setEditingCell(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') setEditingCell(null);
+                      }}
+                      className="input-token font-mono-num ml-auto w-24 px-2.5 py-1.5 text-right text-sm"
                       autoFocus
                     />
                   ) : (
-                    <div
-                      onClick={() => handleCellClick(index, 'quantity')}
-                      className="cursor-pointer hover:bg-blue-50 px-2 py-1 rounded text-gray-900"
+                    <button
+                      type="button"
+                      onClick={() => setEditingCell({ row: index, field: 'quantity' })}
+                      className="font-mono-num rounded-lg px-2 py-1 text-sm"
+                      style={{ color: 'var(--color-text-secondary)' }}
                     >
                       {item.quantity}
-                    </div>
+                    </button>
                   )}
                 </td>
-                <td className="px-4 py-3">
+
+                <td className="px-4 py-2.5 text-right">
                   {editingCell?.row === index && editingCell.field === 'unit_price' ? (
                     <input
                       type="number"
                       step="0.01"
+                      min="0"
                       value={item.unit_price}
                       onChange={(e) => handleCellChange(index, 'unit_price', e.target.value)}
-                      onBlur={handleCellBlur}
-                      onKeyDown={handleKeyDown}
-                      className="w-full px-2 py-1 border border-blue-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 bg-white"
+                      onBlur={() => setEditingCell(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') setEditingCell(null);
+                      }}
+                      className="input-token font-mono-num ml-auto w-28 px-2.5 py-1.5 text-right text-sm"
                       autoFocus
                     />
                   ) : (
-                    <div
-                      onClick={() => handleCellClick(index, 'unit_price')}
-                      className="cursor-pointer hover:bg-blue-50 px-2 py-1 rounded text-gray-900"
+                    <button
+                      type="button"
+                      onClick={() => setEditingCell({ row: index, field: 'unit_price' })}
+                      className="font-mono-num rounded-lg px-2 py-1 text-sm"
+                      style={{ color: 'var(--color-text-secondary)' }}
                     >
-                      ₹{item.unit_price.toFixed(2)}
-                    </div>
+                      {formatCurrency(item.unit_price)}
+                    </button>
                   )}
                 </td>
-                <td className="px-4 py-3 text-gray-900 font-medium">
-                  ₹{(item.quantity * item.unit_price).toFixed(2)}
+
+                <td
+                  className="font-mono-num px-4 py-3 text-right text-sm font-semibold"
+                  style={{ color: 'var(--color-text)' }}
+                >
+                  {formatCurrency(item.quantity * item.unit_price)}
                 </td>
-                <td className="px-4 py-3">
+
+                <td className="px-4 py-3 text-right">
                   <button
+                    type="button"
                     onClick={() => removeItem(index)}
-                    className="text-red-600 hover:text-red-800 transition-colors duration-200"
-                    title="Remove item"
+                    aria-label={`Remove ${item.item_name}`}
+                    className="rounded-lg p-1.5 transition-opacity hover:opacity-75"
+                    style={{ color: 'var(--color-danger-text)' }}
                   >
-                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                    <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth={2}
+                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                      />
                     </svg>
                   </button>
                 </td>
               </tr>
             ))}
-            </tbody>
-            <tfoot className="bg-gray-50">
-              <tr>
-                <td colSpan={4} className="px-4 py-3 text-right font-medium text-gray-900">
-                  Total:
-                </td>
-                <td className="px-4 py-3 font-bold text-gray-900">
-                  ₹{calculateTotal().toFixed(2)}
-                </td>
-                <td className="px-4 py-3"></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>      {/* Mobile Card View */}
-      <div className="lg:hidden">
-        <div className="space-y-4 p-4">
-          {items.map((item, index) => (
-            <div key={index} className="bg-gray-50 rounded-lg p-4 space-y-3">
-              <div className="flex justify-between items-center">
-                <span className="text-sm font-medium text-gray-500">Item #{index + 1}</span>
-                <button
-                  onClick={() => removeItem(index)}
-                  className="text-red-600 hover:text-red-800 transition-colors duration-200"
-                  title="Remove item"
-                >
-                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                  </svg>
-                </button>
-              </div>
-              
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Item Name</label>
-                  {editingCell?.row === index && editingCell.field === 'item_name' ? (
-                    <input
-                      type="text"
-                      value={item.item_name}
-                      onChange={(e) => handleCellChange(index, 'item_name', e.target.value)}
-                      onBlur={handleCellBlur}
-                      onKeyDown={handleKeyDown}
-                      className="w-full px-3 py-2 border border-blue-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 bg-white"
-                      autoFocus
-                    />
-                  ) : (
-                    <div
-                      onClick={() => handleCellClick(index, 'item_name')}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-lg cursor-pointer hover:bg-blue-50 text-gray-900 bg-white"
-                    >
-                      {item.item_name}
-                    </div>
-                  )}
-                </div>
+          </tbody>
+          <tfoot style={{ backgroundColor: 'var(--color-surface-subtle)' }}>
+            <tr>
+              <td
+                colSpan={4}
+                className="px-4 py-3 text-right text-sm font-semibold"
+                style={{ color: 'var(--color-text-secondary)' }}
+              >
+                Items Subtotal
+              </td>
+              <td
+                className="font-mono-num px-4 py-3 text-right text-base font-bold"
+                style={{ color: 'var(--color-accent)' }}
+              >
+                {formatCurrency(calculateTotal())}
+              </td>
+              <td />
+            </tr>
+          </tfoot>
+        </table>
+      </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Quantity</label>
-                    {editingCell?.row === index && editingCell.field === 'quantity' ? (
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={item.quantity}
-                        onChange={(e) => handleCellChange(index, 'quantity', e.target.value)}
-                        onBlur={handleCellBlur}
-                        onKeyDown={handleKeyDown}
-                        className="w-full px-3 py-2 border border-blue-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 bg-white"
-                        autoFocus
-                      />
-                    ) : (
-                      <div
-                        onClick={() => handleCellClick(index, 'quantity')}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg cursor-pointer hover:bg-blue-50 text-gray-900 bg-white"
-                      >
-                        {item.quantity}
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Unit Price</label>
-                    {editingCell?.row === index && editingCell.field === 'unit_price' ? (
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={item.unit_price}
-                        onChange={(e) => handleCellChange(index, 'unit_price', e.target.value)}
-                        onBlur={handleCellBlur}
-                        onKeyDown={handleKeyDown}
-                        className="w-full px-3 py-2 border border-blue-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-gray-900 bg-white"
-                        autoFocus
-                      />
-                    ) : (
-                      <div
-                        onClick={() => handleCellClick(index, 'unit_price')}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg cursor-pointer hover:bg-blue-50 text-gray-900 bg-white"
-                      >
-                        ₹{item.unit_price.toFixed(2)}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-gray-200">
-                  <div className="flex justify-between items-center">
-                    <span className="text-sm font-medium text-gray-700">Total:</span>
-                    <span className="text-lg font-bold text-gray-900">₹{(item.quantity * item.unit_price).toFixed(2)}</span>
-                  </div>
-                </div>
-              </div>
+      {/* Mobile Card View */}
+      <div className="space-y-3 p-4 lg:hidden">
+        {items.map((item, index) => (
+          <div
+            key={index}
+            className="rounded-xl border p-3.5"
+            style={{
+              backgroundColor: 'var(--color-surface-subtle)',
+              borderColor: 'var(--color-border)',
+            }}
+          >
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <span className="font-mono-num text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                Item #{index + 1}
+              </span>
+              <button
+                type="button"
+                onClick={() => removeItem(index)}
+                aria-label={`Remove ${item.item_name}`}
+                className="rounded-md p-1"
+                style={{ color: 'var(--color-danger-text)' }}
+              >
+                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                  />
+                </svg>
+              </button>
             </div>
-          ))}
-          
-          {/* Mobile Total */}
-          <div className="bg-blue-50 rounded-lg p-4 border border-blue-200">
-            <div className="flex justify-between items-center">
-              <span className="text-lg font-bold text-gray-900">Grand Total:</span>
-              <span className="text-xl font-bold text-blue-600">₹{calculateTotal().toFixed(2)}</span>
+
+            <div className="space-y-2.5">
+              <div>
+                <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                  Item Name
+                </label>
+                <input
+                  type="text"
+                  value={item.item_name}
+                  onChange={(e) => handleCellChange(index, 'item_name', e.target.value)}
+                  className="input-token w-full px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                    Quantity
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={item.quantity}
+                    onChange={(e) => handleCellChange(index, 'quantity', e.target.value)}
+                    className="input-token font-mono-num w-full px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                    Unit Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={item.unit_price}
+                    onChange={(e) => handleCellChange(index, 'unit_price', e.target.value)}
+                    className="input-token font-mono-num w-full px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div
+                className="flex items-center justify-between border-t pt-2"
+                style={{ borderColor: 'var(--color-border)' }}
+              >
+                <span className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                  Line Total
+                </span>
+                <span className="font-mono-num text-sm font-bold" style={{ color: 'var(--color-text)' }}>
+                  {formatCurrency(item.quantity * item.unit_price)}
+                </span>
+              </div>
             </div>
           </div>
+        ))}
+
+        <div
+          className="flex items-center justify-between rounded-xl border p-3.5"
+          style={{
+            backgroundColor: 'var(--color-accent-soft)',
+            borderColor: 'var(--color-border-strong)',
+          }}
+        >
+          <span className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+            Items Subtotal
+          </span>
+          <span className="font-mono-num text-base font-bold" style={{ color: 'var(--color-accent)' }}>
+            {formatCurrency(calculateTotal())}
+          </span>
         </div>
       </div>
-      
-      <div className="px-4 py-3 bg-gray-50 border-t border-gray-200">
+
+      {/* Footer toolbar */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3"
+        style={{
+          backgroundColor: 'var(--color-surface-subtle)',
+          borderColor: 'var(--color-border)',
+        }}
+      >
         <button
+          type="button"
           onClick={addNewItem}
-          className="inline-flex items-center px-3 py-2 border border-gray-300 shadow-sm text-sm leading-4 font-medium rounded-md text-gray-700 bg-white hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+          className="btn-pill-secondary px-4 py-2 text-xs font-semibold"
         >
-          <svg className="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+          <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v12m6-6H6" />
           </svg>
           Add Item
         </button>
-        <p className="text-xs text-gray-500 mt-2">
-          Click on any cell to edit. Press Enter or click outside to save.
+        <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+          Click any field on desktop to edit inline.
         </p>
       </div>
     </div>
